@@ -8,6 +8,11 @@ from google.genai import types
 # Load environment variables
 load_dotenv()
 default_api_key = os.getenv("GEMINI_API_KEY", "")
+if not default_api_key:
+    try:
+        default_api_key = st.secrets.get("GEMINI_API_KEY", "")
+    except Exception:
+        pass
 
 # Page Configuration
 st.set_page_config(
