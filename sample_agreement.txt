@@ -1,0 +1,29 @@
+MASTER SERVICES & VENDOR AGREEMENT
+
+Effective Date: October 15, 2026
+Parties:
+1. Client: Apex Global Logistics Inc., Delaware ("Client")
+2. Vendor: QuantumCloud Systems Pvt. Ltd., Bangalore ("Vendor")
+
+1. Scope of Services
+Vendor agrees to deliver Enterprise Cloud Architecture Migration, Automated Data Pipeline Implementation, and 24/7 Security Monitoring Services ("Services") as detailed in Exhibit A.
+
+2. Fees & Payment Terms
+2.1 Compensation: Client shall pay Vendor a fixed monthly retainer of $18,500 USD.
+2.2 Payment Schedule: Invoices shall be issued on the 1st day of each calendar month. Payment is strictly due Net 30 days.
+2.3 Late Payment Penalty: Any overdue invoice shall accrue interest at a rate of 1.5% per month or the maximum rate permitted by law, whichever is lower.
+
+3. Term & Termination
+3.1 Initial Term: This Agreement shall commence on the Effective Date and remain in effect for a period of twelve (12) months.
+3.2 Termination for Convenience: Either party may terminate this Agreement without cause by providing at least forty-five (45) days' prior written notice.
+3.3 Immediate Termination: Client may terminate immediately if Vendor experiences a material data breach or fails to meet the 99.9% Service Level Agreement (SLA) for two consecutive billing cycles.
+
+4. Intellectual Property & Confidentiality
+4.1 All deliverables, custom code, documentation, and data models created exclusively for the Client shall remain the sole and exclusive intellectual property of the Client.
+4.2 Both parties agree to protect all Proprietary Information with at least reasonable care and not disclose it to any third party for a period of five (5) years post-termination.
+
+5. Limitation of Liability & Indemnification
+5.1 In no event shall either party's aggregate liability exceed the total fees paid by Client to Vendor under this Agreement in the preceding six (6) months ($111,000 USD).
+5.2 Vendor shall indemnify and hold harmless the Client against any third-party claims arising from intellectual property infringement or gross negligence by Vendor personnel.
+
+Governing Law: The laws of the State of Delaware, United States.
