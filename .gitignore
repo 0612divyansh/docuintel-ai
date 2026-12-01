@@ -1,8 +1,13 @@
 # Secrets & Environment variables
 .env
 *.env
+.streamlit/secrets.toml
 .agents/
 test_key.py
+
+# Personal / Local Resume Files
+Divyansh_Shandil_Resume.pdf
+resume.html
 
 # Virtual Environment
 venv/
