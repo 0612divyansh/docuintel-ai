@@ -1,18 +1,25 @@
 import html
-import json
 import os
 from pathlib import Path
-import re
 import streamlit as st
 from dotenv import load_dotenv
 from google import genai
-from google.genai import types
 
 from doc_utils import (
     build_combined_context,
     compute_side_by_side_diff,
     create_pdf_report,
     extract_document_data,
+)
+from gemini_service import (
+    DIFF_SYSTEM_INSTRUCTION,
+    MODEL_OPTIONS,
+    PRESET_PROMPTS,
+    QA_SYSTEM_INSTRUCTION,
+    SCORECARD_SYSTEM_INSTRUCTION,
+    call_gemini,
+    parse_scorecard_json,
+    scorecard_to_markdown,
 )
 
 # Load environment variables or Streamlit Cloud secrets
@@ -26,13 +33,6 @@ if not default_api_key:
 
 BASE_DIR = Path(__file__).resolve().parent
 SAMPLE_AGREEMENT_PATH = BASE_DIR / "sample_agreement.txt"
-
-MODEL_OPTIONS = [
-    "gemini-3.5-flash",
-    "gemini-2.5-flash",
-    "gemini-3.8-flash",
-    "gemini-3.1-pro-preview",
-]
 
 # Page Configuration
 st.set_page_config(
@@ -99,57 +99,6 @@ st.markdown(
 )
 
 
-def call_gemini(
-    client: genai.Client,
-    selected_model: str,
-    prompt_content: str,
-    system_instruction: str,
-    json_mode: bool = False,
-) -> str:
-    """Invoke Gemini with automatic fallback across stable Flash models."""
-    models_to_try = []
-    for candidate in (selected_model, "gemini-3.5-flash", "gemini-2.5-flash"):
-        if candidate not in models_to_try:
-            models_to_try.append(candidate)
-
-    config_kwargs = {
-        "system_instruction": system_instruction,
-        "temperature": 0.15 if json_mode else 0.2,
-    }
-    if json_mode:
-        config_kwargs["response_mime_type"] = "application/json"
-
-    last_error = None
-    for model_id in models_to_try:
-        try:
-            response = client.models.generate_content(
-                model=model_id,
-                contents=prompt_content,
-                config=types.GenerateContentConfig(**config_kwargs),
-            )
-            return response.text or ""
-        except Exception as err:
-            last_error = err
-            continue
-
-    raise RuntimeError(f"All model attempts failed. Last error: {last_error}")
-
-
-def parse_scorecard_json(raw_text: str) -> dict | None:
-    """Safely parse JSON from model output, handling optional markdown fences."""
-    cleaned = raw_text.strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, re.DOTALL)
-    if fence_match:
-        cleaned = fence_match.group(1)
-    try:
-        data = json.loads(cleaned)
-        if isinstance(data, dict):
-            return data
-    except json.JSONDecodeError:
-        pass
-    return None
-
-
 def risk_badge_html(level: str) -> str:
     norm = (level or "Medium").strip().lower()
     if "high" in norm:
@@ -157,27 +106,6 @@ def risk_badge_html(level: str) -> str:
     if "low" in norm:
         return '<span class="risk-pill-low">LOW RISK</span>'
     return '<span class="risk-pill-medium">MEDIUM RISK</span>'
-
-
-def scorecard_to_markdown(scorecard: dict) -> str:
-    """Convert structured scorecard JSON to readable markdown for PDF export."""
-    lines = [
-        "## Automated Risk & Clause Scorecard",
-        f"- **Overall Risk Level:** {scorecard.get('overall_risk', 'N/A')}",
-        f"- **Risk Score:** {scorecard.get('risk_score', 'N/A')} / 100",
-        "",
-        "### Executive Verdict",
-        scorecard.get("summary", "No summary provided."),
-        "",
-        "### Clause-by-Clause Findings",
-    ]
-    for clause in scorecard.get("clauses", []):
-        lines.append(
-            f"- **{clause.get('category', 'Clause')} [{clause.get('status', 'Info')}]** "
-            f"({clause.get('citation', 'N/A')}): {clause.get('finding', '')} "
-            f"Recommendation: {clause.get('recommendation', 'None.')}"
-        )
-    return "\n".join(lines)
 
 
 # Session State Initialization
@@ -350,32 +278,13 @@ with col_right:
         with tab_qa:
             prompt_override = None
             if btn_summary:
-                prompt_override = (
-                    "Generate an Executive Briefing across the loaded document(s). Include:\n"
-                    "1. Executive Summary (3-4 crisp sentences)\n"
-                    "2. Top 5 Critical Takeaways\n"
-                    "3. Recommended Next Actions for leadership.\n"
-                    "Cite [Document Name | Page X] for every key point."
-                )
+                prompt_override = PRESET_PROMPTS["briefing"]
             elif btn_risks:
-                prompt_override = (
-                    "Perform a thorough Risk & Compliance Scan. Identify legal liabilities, "
-                    "uncapped obligations, penalties, termination traps, IP pitfalls, or ambiguous clauses. "
-                    "Classify each finding as HIGH, MEDIUM, or LOW risk and cite [Document Name | Page X]."
-                )
+                prompt_override = PRESET_PROMPTS["risks"]
             elif btn_metrics:
-                prompt_override = (
-                    "Extract all key quantitative figures, pricing, retainers, SLAs, percentages, "
-                    "deadlines, notice periods, and liability caps into a structured Markdown table "
-                    "with [Document Name | Page X] citations."
-                )
+                prompt_override = PRESET_PROMPTS["metrics"]
             elif btn_compare and len(docs) >= 2:
-                prompt_override = (
-                    "Perform a Multi-Document Comparison & Diff Matrix across all uploaded documents. "
-                    "Compare: Scope, Pricing/Payment Terms, Term & Termination, SLAs, IP Ownership, "
-                    "Confidentiality, Liability Caps, and Governing Law. Highlight conflicts, missing clauses, "
-                    "and material differences in a Markdown comparison table citing [Document Name | Page X]."
-                )
+                prompt_override = PRESET_PROMPTS["compare"]
 
             for msg in st.session_state.chat_history:
                 with st.chat_message(msg["role"]):
@@ -389,13 +298,6 @@ with col_right:
                 with st.chat_message("user"):
                     st.markdown(active_query)
 
-                system_instruction = (
-                    "You are DocuIntel AI v2.0, an elite enterprise document intelligence assistant. "
-                    "Answer strictly from the provided document(s) with zero hallucinations. "
-                    "Always cite exact sources as [Document Name | Page X]. "
-                    "If information is absent, explicitly state that it is not present in the provided documents. "
-                    "Use crisp headings, bullet points, and Markdown tables when helpful."
-                )
                 prompt_content = f"{combined_context}\n\nUser Request:\n{active_query}"
 
                 with st.chat_message("assistant"):
@@ -405,7 +307,7 @@ with col_right:
                                 client=client,
                                 selected_model=selected_model,
                                 prompt_content=prompt_content,
-                                system_instruction=system_instruction,
+                                system_instruction=QA_SYSTEM_INSTRUCTION,
                             )
                             st.markdown(answer)
                             st.session_state.chat_history.append({"role": "assistant", "content": answer})
@@ -472,31 +374,13 @@ with col_right:
         with tab_scorecard:
             st.markdown("Generate a structured clause-by-clause risk assessment with severity ratings and redline recommendations.")
             if st.button("🛡️ Run Automated Risk & Clause Scorecard", type="primary", use_container_width=True):
-                scorecard_system = (
-                    "You are a senior legal & compliance auditor. Return ONLY valid JSON matching this schema:\n"
-                    "{\n"
-                    '  "overall_risk": "Low" | "Medium" | "High",\n'
-                    '  "risk_score": <integer 0-100 where 100 is highest risk>,\n'
-                    '  "summary": "<2-sentence executive risk verdict>",\n'
-                    '  "clauses": [\n'
-                    "    {\n"
-                    '      "category": "<e.g., Liability Cap, Termination, IP Ownership, Payment Terms, SLA, Confidentiality>",\n'
-                    '      "status": "Low" | "Medium" | "High" | "Missing",\n'
-                    '      "citation": "<Document Name | Page X>",\n'
-                    '      "finding": "<concise grounded finding>",\n'
-                    '      "recommendation": "<actionable negotiation or compliance recommendation>"\n'
-                    "    }\n"
-                    "  ]\n"
-                    "}\n"
-                    "Do not invent facts not present in the documents."
-                )
                 with st.spinner("Auditing clauses and computing risk scorecard..."):
                     try:
                         raw_json = call_gemini(
                             client=client,
                             selected_model=selected_model,
                             prompt_content=f"{combined_context}\n\nProduce the structured risk scorecard JSON.",
-                            system_instruction=scorecard_system,
+                            system_instruction=SCORECARD_SYSTEM_INSTRUCTION,
                             json_mode=True,
                         )
                         parsed = parse_scorecard_json(raw_json)
@@ -662,7 +546,7 @@ with col_right:
                                     client=client,
                                     selected_model=selected_model,
                                     prompt_content=f"{pair_context}\n\n{diff_prompt}",
-                                    system_instruction="You are a senior commercial contracts counsel. Be crisp, structured, and strictly cite [Document Name | Page X].",
+                                    system_instruction=DIFF_SYSTEM_INSTRUCTION,
                                 )
                                 st.markdown(diff_analysis)
                             except Exception as err:

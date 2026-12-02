@@ -1,0 +1,12 @@
+venv/
+env/
+__pycache__/
+*.pyc
+.env
+*.env
+.git/
+.agents/
+.DS_Store
+Divyansh_Shandil_Resume.pdf
+resume.html
+test_key.py

@@ -14,8 +14,9 @@ venv/
 env/
 ENV/
 
-# Python Cache
+# Python Cache & Tests
 __pycache__/
+.pytest_cache/
 *.py[cod]
 *$py.class
 
