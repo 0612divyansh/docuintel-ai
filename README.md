@@ -12,7 +12,8 @@ Built by **Divyansh Shandil** ([LinkedIn](https://linkedin.com/in/divyansh-shand
 
 ## ✨ What's New in v2.0
 
-- **⚖️ Multi-Document Comparison & Diff Matrix:** Upload two or more contracts/proposals simultaneously to compare pricing, SLAs, termination terms, IP ownership, and liability caps side-by-side with `[Document Name | Page X]` citations.
+- **⚖️ Multi-Document Comparison & Side-by-Side Clause Diff:** Upload two or more contracts/proposals (PDF, DOCX, or TXT) to view deterministic line-by-line diffs (`Similarity %`, `Added`, `Removed`, `Modified`) plus AI-powered legal/commercial impact analysis with `[Document Name | Page X]` citations.
+- **📄 Multi-Format Ingestion (PDF, DOCX, TXT):** Page-indexed PDF extraction via `pypdf`, structured Word document & table extraction via `python-docx`, and plain-text ingestion.
 - **🛡️ Automated Risk & Clause Scorecard:** Generates structured JSON-backed legal & compliance audits with a composite risk score (`0–100`), color-coded severity badges (`HIGH` / `MEDIUM` / `LOW`), and actionable negotiation redlines.
 - **📚 Formatted Executive & Full-Session PDF Reports:** Export either the latest brief, the structured risk scorecard, or the entire Q&A audit transcript as a clean, multi-page corporate PDF via `fpdf2`.
 - **📋 1-Click Sample MSA/NDA Demo:** Test the complete pipeline immediately using the built-in `sample_agreement.txt` without needing to upload a file.

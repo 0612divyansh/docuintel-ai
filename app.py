@@ -10,6 +10,7 @@ from google.genai import types
 
 from doc_utils import (
     build_combined_context,
+    compute_side_by_side_diff,
     create_pdf_report,
     extract_document_data,
 )
@@ -240,8 +241,8 @@ col_left, col_right = st.columns([1, 2], gap="large")
 with col_left:
     st.markdown("### 1. Document Workspace")
     uploaded_files = st.file_uploader(
-        "Upload PDF or TXT files (multi-file supported)",
-        type=["pdf", "txt"],
+        "Upload PDF, DOCX, or TXT files (multi-file supported)",
+        type=["pdf", "docx", "txt"],
         accept_multiple_files=True,
     )
 
@@ -342,7 +343,9 @@ with col_right:
         combined_context = build_combined_context(docs)
         doc_names = [d["name"] for d in docs]
 
-        tab_qa, tab_scorecard = st.tabs(["💬 Q&A & Audit Reports", "🛡️ Risk & Clause Scorecard"])
+        tab_qa, tab_scorecard, tab_diff = st.tabs(
+            ["💬 Q&A & Audit Reports", "🛡️ Risk & Clause Scorecard", "⚖️ Side-by-Side Clause Diff"]
+        )
 
         with tab_qa:
             prompt_override = None
@@ -551,3 +554,116 @@ with col_right:
                     )
                 except Exception as err:
                     st.caption(f"Scorecard PDF notice: {err}")
+
+        with tab_diff:
+            st.markdown("Inspect deterministic line-by-line clause changes side-by-side and optionally explain legal/business impact with AI.")
+            if len(docs) < 2:
+                st.info("Upload **2 or more documents** (PDF, DOCX, or TXT) to compare clauses side-by-side.")
+                if len(docs) == 1 and SAMPLE_AGREEMENT_PATH.exists() and docs[0]["name"] != "sample_agreement.txt":
+                    if st.button("⚖️ Load Sample Agreement as Document B for Comparison", use_container_width=True):
+                        sample_bytes = SAMPLE_AGREEMENT_PATH.read_bytes()
+                        sample_doc = extract_document_data(
+                            name="sample_agreement.txt",
+                            raw_bytes=sample_bytes,
+                            mime_type="text/plain",
+                        )
+                        st.session_state.documents.append(sample_doc)
+                        st.rerun()
+            else:
+                d_col1, d_col2 = st.columns(2)
+                with d_col1:
+                    idx_a = st.selectbox(
+                        "Baseline Document (Left)",
+                        options=list(range(len(docs))),
+                        format_func=lambda i: docs[i]["name"],
+                        index=0,
+                    )
+                with d_col2:
+                    default_b = 1 if len(docs) > 1 else 0
+                    idx_b = st.selectbox(
+                        "Comparison Document (Right)",
+                        options=list(range(len(docs))),
+                        format_func=lambda i: docs[i]["name"],
+                        index=default_b,
+                    )
+
+                if idx_a == idx_b:
+                    st.warning("Select two different documents to compare.")
+                else:
+                    doc_a, doc_b = docs[idx_a], docs[idx_b]
+                    diff_data = compute_side_by_side_diff(doc_a, doc_b)
+
+                    dm1, dm2, dm3, dm4 = st.columns(4)
+                    dm1.metric("Similarity", f"{diff_data['similarity_pct']}%")
+                    dm2.metric("Modified Lines", diff_data["modified_count"])
+                    dm3.metric("Added Lines", diff_data["added_count"])
+                    dm4.metric("Removed Lines", diff_data["removed_count"])
+
+                    only_changes = st.checkbox("Show changed clauses only", value=True)
+                    rows_to_show = [
+                        r for r in diff_data["rows"]
+                        if (not only_changes) or r["status"] != "unchanged"
+                    ]
+
+                    if not rows_to_show:
+                        st.success("Both documents have identical normalized text.")
+                    else:
+                        left_title = html.escape(doc_a["name"])
+                        right_title = html.escape(doc_b["name"])
+                        table_rows_html = []
+                        status_colors = {
+                            "unchanged": ("#0F172A", "#CBD5E1", "SAME"),
+                            "modified": ("#422006", "#FDE68A", "MODIFIED"),
+                            "added": ("#052E16", "#BBF7D0", "ADDED"),
+                            "removed": ("#450A0A", "#FECACA", "REMOVED"),
+                        }
+                        for row in rows_to_show[:120]:
+                            bg, fg, label = status_colors[row["status"]]
+                            l_txt = html.escape(row["left"]) or "—"
+                            r_txt = html.escape(row["right"]) or "—"
+                            table_rows_html.append(
+                                f'<tr style="background:{bg}; color:{fg}; border-bottom:1px solid #334155;">'
+                                f'<td style="padding:6px 8px; font-size:0.75rem; font-weight:700; width:80px;">{label}</td>'
+                                f'<td style="padding:6px 8px; font-size:0.84rem; vertical-align:top;">{l_txt}</td>'
+                                f'<td style="padding:6px 8px; font-size:0.84rem; vertical-align:top;">{r_txt}</td>'
+                                f"</tr>"
+                            )
+
+                        st.markdown(
+                            f"""
+<div style="overflow-x:auto; max-height:460px; overflow-y:auto; border:1px solid #334155; border-radius:8px;">
+<table style="width:100%; border-collapse:collapse;">
+  <thead>
+    <tr style="background:#1E293B; color:#F8FAFC; text-align:left;">
+      <th style="padding:8px;">Status</th>
+      <th style="padding:8px;">{left_title}</th>
+      <th style="padding:8px;">{right_title}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {"".join(table_rows_html)}
+  </tbody>
+</table>
+</div>
+""",
+                            unsafe_allow_html=True,
+                        )
+
+                    if st.button("🤖 Explain Material Legal & Commercial Differences (AI)", use_container_width=True):
+                        diff_prompt = (
+                            f"Compare '{doc_a['name']}' vs '{doc_b['name']}'. Focus strictly on material "
+                            "legal, financial, SLA, IP, and termination differences. Highlight which party benefits "
+                            "from each change and cite [Document Name | Page X]."
+                        )
+                        pair_context = build_combined_context([doc_a, doc_b])
+                        with st.spinner("Analyzing clause differences with Gemini..."):
+                            try:
+                                diff_analysis = call_gemini(
+                                    client=client,
+                                    selected_model=selected_model,
+                                    prompt_content=f"{pair_context}\n\n{diff_prompt}",
+                                    system_instruction="You are a senior commercial contracts counsel. Be crisp, structured, and strictly cite [Document Name | Page X].",
+                                )
+                                st.markdown(diff_analysis)
+                            except Exception as err:
+                                st.error(f"AI diff analysis failed: {err}")

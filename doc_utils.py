@@ -1,14 +1,52 @@
 from datetime import datetime
+import difflib
 import io
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 from pypdf import PdfReader
 
 
+def _extract_docx_blocks(raw_bytes: bytes) -> list[str]:
+    """Extract paragraphs and table rows from a DOCX file using python-docx with stdlib XML fallback."""
+    blocks: list[str] = []
+    try:
+        from docx import Document
+
+        doc = Document(io.BytesIO(raw_bytes))
+        for para in doc.paragraphs:
+            text = para.text.strip()
+            if text:
+                blocks.append(text)
+        for table in doc.tables:
+            for row in table.rows:
+                cells = [c.text.strip().replace("\n", " ") for c in row.cells]
+                if any(cells):
+                    blocks.append(" | ".join(cells))
+        return blocks
+    except ImportError:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            xml_bytes = zf.read("word/document.xml")
+        root = ET.fromstring(xml_bytes)
+        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        for p in root.findall(".//w:p", ns):
+            texts = [t.text for t in p.findall(".//w:t", ns) if t.text]
+            line = "".join(texts).strip()
+            if line:
+                blocks.append(line)
+        return blocks
+
+
 def extract_document_data(name: str, raw_bytes: bytes, mime_type: str | None = None) -> dict:
-    """Extract page-indexed text and summary statistics from a PDF or TXT file."""
-    is_pdf = (mime_type == "application/pdf") or name.lower().endswith(".pdf")
+    """Extract page/section-indexed text and summary statistics from a PDF, DOCX, or TXT file."""
+    lower_name = name.lower()
+    is_pdf = (mime_type == "application/pdf") or lower_name.endswith(".pdf")
+    is_docx = (
+        mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        or lower_name.endswith(".docx")
+    )
     pages = []
     full_text_parts = []
 
@@ -20,13 +58,22 @@ def extract_document_data(name: str, raw_bytes: bytes, mime_type: str | None = N
             page_text = (page.extract_text() or "").strip()
             pages.append({"page": idx + 1, "text": page_text})
             full_text_parts.append(f"--- [Document: {name} | Page {idx + 1}] ---\n{page_text}")
+    elif is_docx:
+        blocks = _extract_docx_blocks(raw_bytes)
+        chunk_size = 35
+        chunks = [blocks[i : i + chunk_size] for i in range(0, len(blocks), chunk_size)] or [[""]]
+        for idx, chunk in enumerate(chunks):
+            sec_text = "\n".join(chunk).strip()
+            pages.append({"page": idx + 1, "text": sec_text})
+            full_text_parts.append(f"--- [Document: {name} | Page {idx + 1}] ---\n{sec_text}")
     else:
         text = raw_bytes.decode("utf-8", errors="replace").strip()
         pages.append({"page": 1, "text": text})
         full_text_parts.append(f"--- [Document: {name} | Page 1] ---\n{text}")
 
     combined_text = "\n\n".join(full_text_parts)
-    word_count = len(combined_text.split())
+    raw_plain = "\n".join(p["text"] for p in pages)
+    word_count = len(raw_plain.split())
     return {
         "name": name,
         "pages": pages,
@@ -34,6 +81,49 @@ def extract_document_data(name: str, raw_bytes: bytes, mime_type: str | None = N
         "word_count": word_count,
         "est_tokens": int(word_count * 1.35),
         "text": combined_text,
+        "plain_text": raw_plain,
+    }
+
+
+def compute_side_by_side_diff(doc_a: dict, doc_b: dict) -> dict:
+    """Compute deterministic line/clause-level side-by-side differences between two documents."""
+    lines_a = [ln.strip() for ln in (doc_a.get("plain_text") or doc_a["text"]).splitlines() if ln.strip()]
+    lines_b = [ln.strip() for ln in (doc_b.get("plain_text") or doc_b["text"]).splitlines() if ln.strip()]
+
+    matcher = difflib.SequenceMatcher(None, lines_a, lines_b)
+    similarity_pct = round(matcher.ratio() * 100, 1)
+
+    rows: list[dict] = []
+    added_count = 0
+    removed_count = 0
+    modified_count = 0
+
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for offset in range(i2 - i1):
+                rows.append({"status": "unchanged", "left": lines_a[i1 + offset], "right": lines_b[j1 + offset]})
+        elif tag == "replace":
+            span = max(i2 - i1, j2 - j1)
+            modified_count += span
+            for offset in range(span):
+                left_val = lines_a[i1 + offset] if i1 + offset < i2 else ""
+                right_val = lines_b[j1 + offset] if j1 + offset < j2 else ""
+                rows.append({"status": "modified", "left": left_val, "right": right_val})
+        elif tag == "delete":
+            removed_count += i2 - i1
+            for offset in range(i2 - i1):
+                rows.append({"status": "removed", "left": lines_a[i1 + offset], "right": ""})
+        elif tag == "insert":
+            added_count += j2 - j1
+            for offset in range(j2 - j1):
+                rows.append({"status": "added", "left": "", "right": lines_b[j1 + offset]})
+
+    return {
+        "similarity_pct": similarity_pct,
+        "added_count": added_count,
+        "removed_count": removed_count,
+        "modified_count": modified_count,
+        "rows": rows,
     }
 
 
