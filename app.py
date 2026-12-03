@@ -127,12 +127,16 @@ with st.sidebar:
     st.markdown("*Enterprise Multi-Document Intelligence & Risk Auditing*")
     st.divider()
 
-    api_key = st.text_input(
-        "Gemini API Key",
-        value=default_api_key,
+    custom_api_key = st.text_input(
+        "Custom Gemini API Key (Optional)",
+        value="",
         type="password",
-        help="Loaded automatically from .env / Streamlit secrets, or paste a custom key.",
+        placeholder="Using server key" if default_api_key else "Paste Gemini API key",
+        help="Optional override. Leave blank to use the configured server key.",
     )
+    api_key = custom_api_key.strip() or default_api_key
+    if api_key:
+        st.caption("🔐 API key active (server secret hidden)")
 
     selected_model = st.selectbox(
         "AI Model",
